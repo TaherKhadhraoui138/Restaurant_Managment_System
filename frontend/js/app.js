@@ -1,0 +1,748 @@
+const state = {
+  currentView: "dashboard",
+  products: [],
+  orders: [],
+  stats: {
+    total_orders: 0,
+    total_customers: 0,
+    total_revenue: 0,
+    active_orders: 0,
+    counts_by_status: { pending: 0, preparing: 0, ready: 0, completed: 0, cancelled: 0 },
+  },
+  cart: [],
+  selectedCategory: "All",
+  historyStatusFilter: "all",
+  historySearch: "",
+  isLoading: false,
+};
+
+const VIEW_TITLES = {
+  dashboard: "Dashboard",
+  "new-order": "New Order",
+  kitchen: "Kitchen Orders",
+  menu: "Menu Management",
+  history: "Order History",
+};
+
+function formatCurrency(amount) {
+  return `$${Number(amount || 0).toFixed(2)}`;
+}
+
+function formatTime(unixSeconds) {
+  if (!unixSeconds) return "-";
+  return new Date(unixSeconds * 1000).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function escapeHtml(value) {
+  const div = document.createElement("div");
+  div.textContent = value ?? "";
+  return div.innerHTML;
+}
+
+function showToast(message, type = "success") {
+  const container = document.getElementById("toast-container");
+  const toast = document.createElement("div");
+  toast.className = `toast toast-${type}`;
+  toast.textContent = message;
+  container.appendChild(toast);
+  setTimeout(() => toast.remove(), 3200);
+}
+
+function openModal(title, htmlContent) {
+  document.getElementById("modal-title").textContent = title;
+  document.getElementById("modal-body").innerHTML = htmlContent;
+  document.getElementById("modal-backdrop").classList.remove("hidden");
+}
+
+function closeModal() {
+  document.getElementById("modal-backdrop").classList.add("hidden");
+}
+
+function updateKitchenBadge() {
+  const activeCount = state.orders.filter((o) =>
+    ["pending", "preparing", "ready"].includes(o.status)
+  ).length;
+  const badge = document.getElementById("kitchen-badge");
+  if (badge) badge.textContent = String(activeCount);
+}
+
+function setConnectionIndicator(ok, text) {
+  const pill = document.getElementById("ws-status");
+  const label = document.getElementById("ws-status-text");
+  if (!pill || !label) return;
+  const dot = pill.querySelector(".dot");
+  if (dot) {
+    dot.className = `dot ${ok ? "dot-ok" : "dot-err"}`;
+  }
+  label.textContent = text;
+}
+
+async function refreshAllData() {
+  state.isLoading = true;
+  try {
+    const [products, orders, stats] = await Promise.all([
+      window.api.listProducts(),
+      window.api.listOrders(),
+      window.api.getOrderStats(),
+    ]);
+    state.products = products;
+    state.orders = orders;
+    state.stats = stats;
+    setConnectionIndicator(true, "API & Redis Connected");
+    renderCurrentView();
+  } catch (err) {
+    setConnectionIndicator(false, "API Disconnected");
+    showToast(`Failed to load data: ${err.message}`, "error");
+  } finally {
+    state.isLoading = false;
+  }
+}
+
+function switchView(view) {
+  state.currentView = view;
+  document.getElementById("page-title").textContent = VIEW_TITLES[view] || "Dashboard";
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.view === view);
+  });
+  document.getElementById("sidebar").classList.remove("open");
+  renderCurrentView();
+}
+
+function renderCurrentView() {
+  updateKitchenBadge();
+  const root = document.getElementById("app-content");
+  if (state.currentView === "dashboard") renderDashboard(root);
+  else if (state.currentView === "new-order") renderNewOrder(root);
+  else if (state.currentView === "kitchen") renderKitchen(root);
+  else if (state.currentView === "menu") renderMenu(root);
+  else if (state.currentView === "history") renderHistory(root);
+}
+
+/* 1. DASHBOARD VIEW */
+function renderDashboard(root) {
+  const stats = state.stats;
+  const counts = stats.counts_by_status || { pending: 0, preparing: 0, ready: 0, completed: 0, cancelled: 0 };
+  const activeOrders = state.orders.filter((o) =>
+    ["pending", "preparing", "ready"].includes(o.status)
+  );
+
+  root.innerHTML = `
+    <div class="stats-grid">
+      <div class="card stat-card">
+        <span class="stat-label">Active Orders</span>
+        <span class="stat-value">${stats.active_orders}</span>
+        <span class="stat-sub">${counts.pending} pending · ${counts.preparing} preparing · ${counts.ready} ready</span>
+      </div>
+      <div class="card stat-card">
+        <span class="stat-label">Total Orders</span>
+        <span class="stat-value">${stats.total_orders}</span>
+        <span class="stat-sub">${counts.completed} completed · ${counts.cancelled} cancelled</span>
+      </div>
+      <div class="card stat-card">
+        <span class="stat-label">Completed Revenue</span>
+        <span class="stat-value">${formatCurrency(stats.total_revenue)}</span>
+        <span class="stat-sub">From completed orders</span>
+      </div>
+      <div class="card stat-card">
+        <span class="stat-label">Customers</span>
+        <span class="stat-value">${stats.total_customers}</span>
+        <span class="stat-sub">Unique customers served</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-header">
+        <h2 class="section-title">Current Active Orders</h2>
+        <button class="btn btn-secondary btn-sm" id="dash-go-kitchen">Open Kitchen Board</button>
+      </div>
+      ${
+        activeOrders.length === 0
+          ? `<div class="empty-state">No active orders right now. Click "+ New Order" to create one.</div>`
+          : `<div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Order #</th>
+                    <th>Customer</th>
+                    <th>Table</th>
+                    <th>Items</th>
+                    <th>Total</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${activeOrders
+                    .map(
+                      (o) => `
+                    <tr>
+                      <td><strong>#${escapeHtml(o.id)}</strong></td>
+                      <td>${escapeHtml(o.customer_name)}</td>
+                      <td>${escapeHtml(o.table_number || "-")}</td>
+                      <td>${o.items.reduce((sum, i) => sum + i.quantity, 0)} items</td>
+                      <td><strong>${formatCurrency(o.total_amount)}</strong></td>
+                      <td><span class="badge badge-${o.status}">${o.status}</span></td>
+                      <td>${formatTime(o.created_at)}</td>
+                      <td><button class="btn btn-secondary btn-sm view-order-btn" data-id="${escapeHtml(o.id)}">Inspect</button></td>
+                    </tr>`
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div>`
+      }
+    </div>
+  `;
+
+  document.getElementById("dash-go-kitchen")?.addEventListener("click", () => switchView("kitchen"));
+  root.querySelectorAll(".view-order-btn").forEach((btn) => {
+    btn.addEventListener("click", () => showOrderModal(btn.dataset.id));
+  });
+}
+
+/* 2. NEW ORDER VIEW */
+function renderNewOrder(root) {
+  const availableProducts = state.products.filter((p) => p.available);
+  const categories = ["All", ...new Set(availableProducts.map((p) => p.category))];
+  const filtered =
+    state.selectedCategory === "All"
+      ? availableProducts
+      : availableProducts.filter((p) => p.category === state.selectedCategory);
+
+  const cartTotal = state.cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+
+  root.innerHTML = `
+    <div class="order-builder-grid">
+      <div class="card">
+        <div class="section-header">
+          <h2 class="section-title">Select Products</h2>
+        </div>
+        <div class="category-pills">
+          ${categories
+            .map(
+              (cat) => `
+            <button class="pill ${state.selectedCategory === cat ? "active" : ""}" data-cat="${escapeHtml(cat)}">
+              ${escapeHtml(cat)}
+            </button>`
+            )
+            .join("")}
+        </div>
+        <div class="products-grid">
+          ${
+            filtered.length === 0
+              ? `<div class="empty-state">No available products in this category.</div>`
+              : filtered
+                  .map(
+                    (p) => `
+                <div class="product-card">
+                  <div>
+                    <div class="product-cat">${escapeHtml(p.category)}</div>
+                    <h4>${escapeHtml(p.name)}</h4>
+                    <p class="product-desc">${escapeHtml(p.description || "")}</p>
+                  </div>
+                  <div class="product-footer">
+                    <span class="price-tag">${formatCurrency(p.price)}</span>
+                    <button class="btn btn-primary btn-sm add-cart-btn" data-id="${escapeHtml(p.id)}">Add</button>
+                  </div>
+                </div>`
+                  )
+                  .join("")
+          }
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-header">
+          <h2 class="section-title">Order Summary</h2>
+        </div>
+        <div class="cart-list">
+          ${
+            state.cart.length === 0
+              ? `<div class="empty-state">Cart is empty. Add items from the menu.</div>`
+              : state.cart
+                  .map(
+                    (item) => `
+                <div class="cart-item">
+                  <div>
+                    <strong>${escapeHtml(item.name)}</strong>
+                    <div class="stat-sub">${formatCurrency(item.price)} each</div>
+                  </div>
+                  <div class="qty-controls">
+                    <button class="qty-btn dec-qty" data-id="${escapeHtml(item.product_id)}">-</button>
+                    <span>${item.quantity}</span>
+                    <button class="qty-btn inc-qty" data-id="${escapeHtml(item.product_id)}">+</button>
+                  </div>
+                </div>`
+                  )
+                  .join("")
+          }
+        </div>
+
+        <div class="cart-total">
+          <span>Total</span>
+          <span>${formatCurrency(cartTotal)}</span>
+        </div>
+
+        <form id="create-order-form">
+          <div class="form-group">
+            <label class="form-label" for="cust-name">Customer Name *</label>
+            <input class="input" id="cust-name" required placeholder="e.g. Amine Benali" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="cust-phone">Phone</label>
+            <input class="input" id="cust-phone" placeholder="e.g. 0555-123456" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="table-num">Table Number</label>
+            <input class="input" id="table-num" placeholder="e.g. T4 or Takeaway" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="order-notes">Kitchen Notes</label>
+            <textarea class="textarea" id="order-notes" rows="2" placeholder="Allergies or special requests..."></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width: 100%;" ${state.cart.length === 0 ? "disabled" : ""}>
+            Submit Order
+          </button>
+        </form>
+      </div>
+    </div>
+  `;
+
+  root.querySelectorAll(".pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      state.selectedCategory = pill.dataset.cat;
+      renderNewOrder(root);
+    });
+  });
+
+  root.querySelectorAll(".add-cart-btn").forEach((btn) => {
+    btn.addEventListener("click", () => addToCart(btn.dataset.id));
+  });
+
+  root.querySelectorAll(".inc-qty").forEach((btn) => {
+    btn.addEventListener("click", () => updateCartQty(btn.dataset.id, 1));
+  });
+
+  root.querySelectorAll(".dec-qty").forEach((btn) => {
+    btn.addEventListener("click", () => updateCartQty(btn.dataset.id, -1));
+  });
+
+  document.getElementById("create-order-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitNewOrder();
+  });
+}
+
+function addToCart(productId) {
+  const product = state.products.find((p) => p.id === productId);
+  if (!product) return;
+  const existing = state.cart.find((i) => i.product_id === productId);
+  if (existing) existing.quantity += 1;
+  else state.cart.push({ product_id: product.id, name: product.name, price: product.price, quantity: 1 });
+  renderCurrentView();
+}
+
+function updateCartQty(productId, delta) {
+  const idx = state.cart.findIndex((i) => i.product_id === productId);
+  if (idx === -1) return;
+  state.cart[idx].quantity += delta;
+  if (state.cart[idx].quantity <= 0) state.cart.splice(idx, 1);
+  renderCurrentView();
+}
+
+async function submitNewOrder() {
+  if (state.cart.length === 0) return;
+  const customer_name = document.getElementById("cust-name").value.trim();
+  const customer_phone = document.getElementById("cust-phone").value.trim();
+  const table_number = document.getElementById("table-num").value.trim();
+  const notes = document.getElementById("order-notes").value.trim();
+  if (!customer_name) return;
+
+  try {
+    const order = await window.api.createOrder({
+      customer_name,
+      customer_phone,
+      table_number,
+      notes,
+      items: state.cart.map((c) => ({ product_id: c.product_id, quantity: c.quantity })),
+    });
+    state.cart = [];
+    showToast(`Order #${order.id} created!`);
+    await refreshAllData();
+    switchView("kitchen");
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+/* 3. KITCHEN ORDERS VIEW */
+function renderKitchen(root) {
+  const columns = [
+    { key: "pending", title: "Pending", next: "preparing", nextLabel: "Start Preparing", btnClass: "btn-primary" },
+    { key: "preparing", title: "Preparing", next: "ready", nextLabel: "Mark Ready", btnClass: "btn-warning" },
+    { key: "ready", title: "Ready for Pickup", next: "completed", nextLabel: "Complete Order", btnClass: "btn-success" },
+  ];
+
+  root.innerHTML = `
+    <div class="kanban-grid">
+      ${columns
+        .map((col) => {
+          const colOrders = state.orders.filter((o) => o.status === col.key);
+          return `
+            <div class="kanban-col">
+              <div class="kanban-col-header">
+                <span>${col.title}</span>
+                <span class="badge badge-${col.key}">${colOrders.length}</span>
+              </div>
+              <div class="kanban-cards">
+                ${
+                  colOrders.length === 0
+                    ? `<div class="empty-state">No ${col.key} orders</div>`
+                    : colOrders
+                        .map(
+                          (o) => `
+                      <div class="order-ticket status-${o.status}">
+                        <div class="ticket-top">
+                          <span class="ticket-id">Order #${escapeHtml(o.id)}</span>
+                          <span class="badge badge-${o.status}">${o.status}</span>
+                        </div>
+                        <div class="ticket-meta">
+                          <strong>${escapeHtml(o.customer_name)}</strong>
+                          ${o.table_number ? ` · Table ${escapeHtml(o.table_number)}` : ""}
+                          · ${formatTime(o.created_at)}
+                        </div>
+                        ${o.notes ? `<div class="ticket-meta" style="color:#b45309;">Note: ${escapeHtml(o.notes)}</div>` : ""}
+                        <ul class="ticket-items">
+                          ${o.items
+                            .map(
+                              (item) => `
+                            <li>
+                              <span>${item.quantity}x ${escapeHtml(item.name)}</span>
+                              <span>${formatCurrency(item.subtotal)}</span>
+                            </li>`
+                            )
+                            .join("")}
+                        </ul>
+                        <div class="ticket-actions">
+                          <button class="btn ${col.btnClass} btn-sm advance-status-btn" data-id="${escapeHtml(o.id)}" data-next="${col.next}">
+                            ${col.nextLabel}
+                          </button>
+                          <button class="btn btn-danger btn-sm cancel-order-btn" data-id="${escapeHtml(o.id)}">Cancel</button>
+                        </div>
+                      </div>`
+                        )
+                        .join("")
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+
+  root.querySelectorAll(".advance-status-btn").forEach((btn) => {
+    btn.addEventListener("click", () => changeOrderStatus(btn.dataset.id, btn.dataset.next));
+  });
+  root.querySelectorAll(".cancel-order-btn").forEach((btn) => {
+    btn.addEventListener("click", () => cancelOrder(btn.dataset.id));
+  });
+}
+
+async function changeOrderStatus(orderId, newStatus) {
+  try {
+    await window.api.updateOrderStatus(orderId, newStatus);
+    showToast(`Order #${orderId} moved to ${newStatus}`);
+    await refreshAllData();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function cancelOrder(orderId) {
+  try {
+    await window.api.cancelOrder(orderId);
+    showToast(`Order #${orderId} cancelled`);
+    await refreshAllData();
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+/* 4. MENU MANAGEMENT VIEW */
+function renderMenu(root) {
+  root.innerHTML = `
+    <div class="card">
+      <div class="section-header">
+        <h2 class="section-title">Menu Products</h2>
+        <button class="btn btn-primary btn-sm" id="add-product-btn">+ Add Product</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>Category</th>
+              <th>Price</th>
+              <th>Status</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${state.products
+              .map(
+                (p) => `
+              <tr>
+                <td>#${escapeHtml(p.id)}</td>
+                <td><strong>${escapeHtml(p.name)}</strong></td>
+                <td>${escapeHtml(p.category)}</td>
+                <td>${formatCurrency(p.price)}</td>
+                <td>
+                  <span class="badge ${p.available ? "badge-ready" : "badge-cancelled"}">
+                    ${p.available ? "Available" : "Unavailable"}
+                  </span>
+                </td>
+                <td>
+                  <button class="btn btn-secondary btn-sm toggle-avail-btn" data-id="${escapeHtml(p.id)}">
+                    ${p.available ? "Disable" : "Enable"}
+                  </button>
+                  <button class="btn btn-danger btn-sm delete-prod-btn" data-id="${escapeHtml(p.id)}">Delete</button>
+                </td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("add-product-btn")?.addEventListener("click", openAddProductModal);
+  root.querySelectorAll(".toggle-avail-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const p = state.products.find((item) => item.id === btn.dataset.id);
+      if (!p) return;
+      try {
+        await window.api.updateProduct(p.id, { available: !p.available });
+        showToast(`${p.name} ${!p.available ? "enabled" : "disabled"}`);
+        await refreshAllData();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+  root.querySelectorAll(".delete-prod-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await window.api.deleteProduct(btn.dataset.id);
+        showToast("Product deleted");
+        await refreshAllData();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+}
+
+function openAddProductModal() {
+  openModal(
+    "Add Menu Product",
+    `<form id="add-product-form">
+      <div class="form-group">
+        <label class="form-label">Name *</label>
+        <input class="input" id="prod-name" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Category *</label>
+        <input class="input" id="prod-cat" required placeholder="e.g. Pizza, Burgers, Drinks" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Price ($) *</label>
+        <input class="input" id="prod-price" type="number" step="0.01" min="0.01" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Description</label>
+        <textarea class="textarea" id="prod-desc" rows="2"></textarea>
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;">Save Product</button>
+    </form>`
+  );
+
+  document.getElementById("add-product-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await window.api.createProduct({
+        name: document.getElementById("prod-name").value.trim(),
+        category: document.getElementById("prod-cat").value.trim(),
+        price: Number(document.getElementById("prod-price").value),
+        description: document.getElementById("prod-desc").value.trim(),
+        available: true,
+      });
+      closeModal();
+      showToast("Product added");
+      await refreshAllData();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+}
+
+/* 5. ORDER HISTORY VIEW */
+function renderHistory(root) {
+  const query = state.historySearch.trim().toLowerCase();
+  const filtered = state.orders.filter((o) => {
+    if (state.historyStatusFilter !== "all" && o.status !== state.historyStatusFilter) return false;
+    if (query) {
+      const text = `${o.id} ${o.customer_name} ${o.table_number || ""}`.toLowerCase();
+      if (!text.includes(query)) return false;
+    }
+    return true;
+  });
+
+  root.innerHTML = `
+    <div class="card">
+      <div class="section-header">
+        <h2 class="section-title">Order History</h2>
+        <div class="filters-row">
+          <input class="input" id="history-search" placeholder="Search order #, customer, table..." value="${escapeHtml(state.historySearch)}" style="width: 240px;" />
+          <select class="select" id="history-status-filter" style="width: 160px;">
+            <option value="all" ${state.historyStatusFilter === "all" ? "selected" : ""}>All Statuses</option>
+            <option value="completed" ${state.historyStatusFilter === "completed" ? "selected" : ""}>Completed</option>
+            <option value="cancelled" ${state.historyStatusFilter === "cancelled" ? "selected" : ""}>Cancelled</option>
+            <option value="pending" ${state.historyStatusFilter === "pending" ? "selected" : ""}>Pending</option>
+            <option value="preparing" ${state.historyStatusFilter === "preparing" ? "selected" : ""}>Preparing</option>
+            <option value="ready" ${state.historyStatusFilter === "ready" ? "selected" : ""}>Ready</option>
+          </select>
+        </div>
+      </div>
+
+      ${
+        filtered.length === 0
+          ? `<div class="empty-state">No matching orders found.</div>`
+          : `<div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Order #</th>
+                    <th>Customer</th>
+                    <th>Table</th>
+                    <th>Total</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filtered
+                    .map(
+                      (o) => `
+                    <tr>
+                      <td><strong>#${escapeHtml(o.id)}</strong></td>
+                      <td>${escapeHtml(o.customer_name)}</td>
+                      <td>${escapeHtml(o.table_number || "-")}</td>
+                      <td><strong>${formatCurrency(o.total_amount)}</strong></td>
+                      <td><span class="badge badge-${o.status}">${o.status}</span></td>
+                      <td>${formatTime(o.created_at)}</td>
+                      <td><button class="btn btn-secondary btn-sm view-order-btn" data-id="${escapeHtml(o.id)}">View</button></td>
+                    </tr>`
+                    )
+                    .join("")}
+                </tbody>
+              </table>
+            </div>`
+      }
+    </div>
+  `;
+
+  document.getElementById("history-search")?.addEventListener("input", (e) => {
+    state.historySearch = e.target.value;
+    renderHistory(root);
+  });
+  document.getElementById("history-status-filter")?.addEventListener("change", (e) => {
+    state.historyStatusFilter = e.target.value;
+    renderHistory(root);
+  });
+  root.querySelectorAll(".view-order-btn").forEach((btn) => {
+    btn.addEventListener("click", () => showOrderModal(btn.dataset.id));
+  });
+}
+
+function showOrderModal(orderId) {
+  const order = state.orders.find((o) => o.id === orderId);
+  if (!order) return;
+
+  openModal(
+    `Order #${order.id}`,
+    `
+      <div style="display:grid; gap:0.5rem; margin-bottom:1rem; font-size:0.9rem;">
+        <div><strong>Customer:</strong> ${escapeHtml(order.customer_name)}</div>
+        <div><strong>Table:</strong> ${escapeHtml(order.table_number || "-")}</div>
+        <div><strong>Status:</strong> <span class="badge badge-${order.status}">${order.status}</span></div>
+        <div><strong>Created:</strong> ${formatTime(order.created_at)}</div>
+        ${order.notes ? `<div><strong>Notes:</strong> ${escapeHtml(order.notes)}</div>` : ""}
+      </div>
+      <ul class="ticket-items">
+        ${order.items
+          .map(
+            (i) => `
+          <li>
+            <span>${i.quantity}x ${escapeHtml(i.name)} (${formatCurrency(i.unit_price)})</span>
+            <strong>${formatCurrency(i.subtotal)}</strong>
+          </li>`
+          )
+          .join("")}
+      </ul>
+      <div class="cart-total">
+        <span>Total</span>
+        <span>${formatCurrency(order.total_amount)}</span>
+      </div>
+    `
+  );
+}
+
+/* INIT */
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("topbar-date").textContent = new Date().toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.addEventListener("click", () => switchView(btn.dataset.view));
+  });
+
+  document.getElementById("quick-new-order-btn")?.addEventListener("click", () => switchView("new-order"));
+  document.getElementById("mobile-menu-btn")?.addEventListener("click", () => {
+    document.getElementById("sidebar").classList.toggle("open");
+  });
+  document.getElementById("modal-close")?.addEventListener("click", closeModal);
+  document.getElementById("modal-backdrop")?.addEventListener("click", (e) => {
+    if (e.target.id === "modal-backdrop") closeModal();
+  });
+
+  refreshAllData();
+  if (typeof window.connectOrdersWebSocket === "function") {
+    window.connectOrdersWebSocket();
+  }
+});
+
+window.handleRealtimeEvent = async function (payload) {
+  const { event, data } = payload || {};
+  if (!event) return;
+
+  if (event === "order.created") {
+    showToast(`New order #${data.order_id} (${data.customer_name})`);
+  } else if (event === "order.status_changed") {
+    showToast(`Order #${data.order_id} → ${data.new_status}`);
+  } else if (event === "order.cancelled") {
+    showToast(`Order #${data.order_id} cancelled`, "error");
+  }
+
+  await refreshAllData();
+};
