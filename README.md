@@ -130,7 +130,31 @@ pending ──(ADMIN)──▶ accepted ──(ADMIN)──▶ preparing ──(
 
 ---
 
-## 6. Running Tests
+## 6. Inspecting Redis Data (Redis Insight & CLI)
+
+You can visualize all Redis keys (`user:*`, `product:*`, `order:*`, `orders:*`, `orders:timeline`, etc.) and monitor `restaurant:events` Pub/Sub messages using **Redis Insight**:
+
+- **Windows Desktop App**: Download Redis Insight from https://redis.io/insight/, click **Add database**, and connect with:
+  ```text
+  redis://default@127.0.0.1:6379
+  ```
+- **Docker**:
+  ```powershell
+  docker run -d --name redisinsight -p 5540:5540 redis/redisinsight:latest
+  ```
+  Open `http://localhost:5540`, click **Add database**, and connect with:
+  ```text
+  redis://host.docker.internal:6379
+  ```
+- **Redis CLI (Quick Inspection)**:
+  ```powershell
+  docker exec -it restaurant-redis redis-cli
+  ```
+  Useful commands: `KEYS *`, `HGETALL order:1`, `LRANGE orders:pending 0 -1`, `SMEMBERS users`, `ZRANGE orders:timeline 0 -1 WITHSCORES`.
+
+---
+
+## 7. Running Tests
 
 Ensure Redis is running on `localhost:6379`, then run from the project root:
 ```powershell
@@ -140,7 +164,7 @@ Tests use isolated Redis databases (`db=12..15`) and flush only those test DBs.
 
 ---
 
-## 7. Demonstration Guide
+## 8. Demonstration Guide
 
 1. Start Redis (`docker compose up -d`) and FastAPI (`uvicorn app.main:app --port 8000`).
 2. Create `admin1` (`ADMIN`) and `employee1` (`EMPLOYEE`) with `scripts/create_user.py`, and run `scripts/seed_data.py`.
