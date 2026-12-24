@@ -12,6 +12,8 @@ if str(BACKEND_DIR) not in sys.path:
 from app.config import get_settings
 from app.main import app
 from app.redis_client import get_redis
+from app.schemas.auth import UserCreate
+from app.services.auth_service import create_user
 
 
 async def _run_full_rest_api_flow() -> None:
@@ -31,38 +33,59 @@ async def _run_full_rest_api_flow() -> None:
     app.dependency_overrides[get_redis] = override_get_redis
 
     try:
+        await create_user(
+            test_redis,
+            UserCreate(username="api_admin", password="AdminPassword1!", role="ADMIN"),
+        )
+        await create_user(
+            test_redis,
+            UserCreate(username="api_emp", password="EmpPassword1!", role="EMPLOYEE"),
+        )
+
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-            # 1. Create, list, update, delete products
+            admin_token = (
+                await client.post("/api/auth/login", json={"username": "api_admin", "password": "AdminPassword1!"})
+            ).json()["access_token"]
+            emp_token = (
+                await client.post("/api/auth/login", json={"username": "api_emp", "password": "EmpPassword1!"})
+            ).json()["access_token"]
+            admin_headers = {"Authorization": f"Bearer {admin_token}"}
+            emp_headers = {"Authorization": f"Bearer {emp_token}"}
+
+            # 1. Create, list, update, delete products (ADMIN)
             r = await client.post(
                 "/api/products",
+                headers=admin_headers,
                 json={"name": "Pepperoni Pizza", "category": "Pizza", "price": 15.0, "description": "Spicy"},
             )
             assert r.status_code == 201
             product = r.json()
             pid = product["id"]
 
-            r = await client.get("/api/products")
+            r = await client.get("/api/products", headers=emp_headers)
             assert r.status_code == 200
             assert len(r.json()) == 1
 
-            r = await client.put(f"/api/products/{pid}", json={"price": 16.5})
+            r = await client.put(f"/api/products/{pid}", headers=admin_headers, json={"price": 16.5})
             assert r.status_code == 200
             assert r.json()["price"] == 16.5
 
             # Create a second product to delete
             r2 = await client.post(
                 "/api/products",
+                headers=admin_headers,
                 json={"name": "Temp Soda", "category": "Drinks", "price": 2.5},
             )
             assert r2.status_code == 201
             temp_id = r2.json()["id"]
-            assert (await client.delete(f"/api/products/{temp_id}")).status_code == 204
-            assert (await client.delete(f"/api/products/{temp_id}")).status_code == 404
+            assert (await client.delete(f"/api/products/{temp_id}", headers=admin_headers)).status_code == 204
+            assert (await client.delete(f"/api/products/{temp_id}", headers=admin_headers)).status_code == 404
 
-            # 2. Create order
+            # 2. Create order (EMPLOYEE)
             r = await client.post(
                 "/api/orders",
+                headers=emp_headers,
                 json={
                     "customer_name": "Nadia",
                     "customer_phone": "0555-999999",
@@ -77,22 +100,33 @@ async def _run_full_rest_api_flow() -> None:
             assert order["status"] == "pending"
 
             # 3. Get order details & list orders
-            assert (await client.get(f"/api/orders/{oid}")).status_code == 200
-            assert len((await client.get("/api/orders")).json()) == 1
-            assert len((await client.get("/api/orders?status=pending")).json()) == 1
+            assert (await client.get(f"/api/orders/{oid}", headers=emp_headers)).status_code == 200
+            assert len((await client.get("/api/orders", headers=emp_headers)).json()) == 1
+            assert len((await client.get("/api/orders?status=pending", headers=admin_headers)).json()) == 1
 
-            # 4. Transition status: pending -> preparing -> ready -> completed
+            # 4. Transition status: pending -> preparing -> ready -> completed (ADMIN)
             for next_status in ("preparing", "ready", "completed"):
-                res = await client.patch(f"/api/orders/{oid}/status", json={"status": next_status})
+                res = await client.patch(
+                    f"/api/orders/{oid}/status",
+                    headers=admin_headers,
+                    json={"status": next_status},
+                )
                 assert res.status_code == 200
                 assert res.json()["status"] == next_status
 
             # Invalid transition after completion returns 400
-            assert (await client.patch(f"/api/orders/{oid}/status", json={"status": "pending"})).status_code == 400
+            assert (
+                await client.patch(
+                    f"/api/orders/{oid}/status",
+                    headers=admin_headers,
+                    json={"status": "pending"},
+                )
+            ).status_code == 400
 
-            # 5. Create another order and cancel it
+            # 5. Create another order and cancel it (EMPLOYEE)
             r_cancel = await client.post(
                 "/api/orders",
+                headers=emp_headers,
                 json={
                     "customer_name": "Omar",
                     "table_number": "T8",
@@ -101,12 +135,12 @@ async def _run_full_rest_api_flow() -> None:
             )
             assert r_cancel.status_code == 201
             oid2 = r_cancel.json()["id"]
-            res_cancel = await client.post(f"/api/orders/{oid2}/cancel")
+            res_cancel = await client.post(f"/api/orders/{oid2}/cancel", headers=emp_headers)
             assert res_cancel.status_code == 200
             assert res_cancel.json()["status"] == "cancelled"
 
             # 6. Stats & Customers
-            stats = await client.get("/api/orders/stats")
+            stats = await client.get("/api/orders/stats", headers=admin_headers)
             assert stats.status_code == 200
             s = stats.json()
             assert s["total_orders"] == 2
@@ -114,7 +148,7 @@ async def _run_full_rest_api_flow() -> None:
             assert s["counts_by_status"]["completed"] == 1
             assert s["counts_by_status"]["cancelled"] == 1
 
-            customers = await client.get("/api/customers")
+            customers = await client.get("/api/customers", headers=emp_headers)
             assert customers.status_code == 200
             assert len(customers.json()) == 2
     finally:
