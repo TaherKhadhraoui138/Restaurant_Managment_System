@@ -109,21 +109,22 @@ async def _run_concurrency_and_validation_checks() -> None:
             ).json()
             oid = order["id"]
 
-            # Fire two concurrent status transitions pending -> preparing (ADMIN)
+            # Fire two concurrent status transitions pending -> accepted (ADMIN)
             res1, res2 = await asyncio.gather(
-                client.patch(f"/api/orders/{oid}/status", headers=admin_headers, json={"status": "preparing"}),
-                client.patch(f"/api/orders/{oid}/status", headers=admin_headers, json={"status": "preparing"}),
+                client.patch(f"/api/orders/{oid}/status", headers=admin_headers, json={"status": "accepted"}),
+                client.patch(f"/api/orders/{oid}/status", headers=admin_headers, json={"status": "accepted"}),
             )
             codes = sorted([res1.status_code, res2.status_code])
             assert codes == [200, 400], f"Expected one 200 and one 400, got {codes}"
 
-            # Verify order appears in exactly ONE status LIST (orders:preparing)
+            # Verify order appears in exactly ONE status LIST (orders:accepted) without duplicates
             present_in = []
             for st in ORDER_STATUSES:
                 members = await test_redis.lrange(status_list_key(st), 0, -1)
                 if oid in members:
+                    assert members.count(oid) == 1, f"Duplicate order ID in {st}"
                     present_in.append(st)
-            assert present_in == ["preparing"], f"Order found in queues: {present_in}"
+            assert present_in == ["accepted"], f"Order found in queues: {present_in}"
     finally:
         app.dependency_overrides.clear()
         await test_redis.flushdb()

@@ -104,8 +104,35 @@ async def _run_full_rest_api_flow() -> None:
             assert len((await client.get("/api/orders", headers=emp_headers)).json()) == 1
             assert len((await client.get("/api/orders?status=pending", headers=admin_headers)).json()) == 1
 
-            # 4. Transition status: pending -> preparing -> ready -> completed (ADMIN)
-            for next_status in ("preparing", "ready", "completed"):
+            # 4. Transition status: pending -> accepted -> preparing -> ready -> completed (ADMIN)
+            # EMPLOYEE cannot transition status (403)
+            assert (
+                await client.patch(
+                    f"/api/orders/{oid}/status",
+                    headers=emp_headers,
+                    json={"status": "accepted"},
+                )
+            ).status_code == 403
+
+            # Direct pending -> preparing without acceptance is invalid (400)
+            assert (
+                await client.patch(
+                    f"/api/orders/{oid}/status",
+                    headers=admin_headers,
+                    json={"status": "preparing"},
+                )
+            ).status_code == 400
+
+            # EMPLOYEE can modify eligible pending order
+            mod_res = await client.patch(
+                f"/api/orders/{oid}",
+                headers=emp_headers,
+                json={"notes": "Extra hot"},
+            )
+            assert mod_res.status_code == 200
+            assert mod_res.json()["notes"] == "Extra hot"
+
+            for next_status in ("accepted", "preparing", "ready", "completed"):
                 res = await client.patch(
                     f"/api/orders/{oid}/status",
                     headers=admin_headers,
@@ -113,6 +140,9 @@ async def _run_full_rest_api_flow() -> None:
                 )
                 assert res.status_code == 200
                 assert res.json()["status"] == next_status
+
+            # Cancellation once preparing/ready/completed is rejected (400)
+            assert (await client.post(f"/api/orders/{oid}/cancel", headers=emp_headers)).status_code == 400
 
             # Invalid transition after completion returns 400
             assert (

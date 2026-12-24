@@ -70,10 +70,11 @@ def test_websocket_receives_redis_pubsub_broadcast():
 
             raw_msg = ws.receive_text()
             event_payload = json.loads(raw_msg)
-            assert event_payload["event"] == "order.created"
+            assert event_payload["event"] == "order_created"
             assert event_payload["data"]["order_id"] == order_id
 
             # Clean up test order & product
             client.post(f"/api/orders/{order_id}/cancel", headers=emp_headers)
-            ws.receive_text()  # order.cancelled event
+            cancel_payload = json.loads(ws.receive_text())
+            assert cancel_payload["event"] == "order_cancelled"
         client.delete(f"/api/products/{product_id}", headers=admin_headers)

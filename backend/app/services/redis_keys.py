@@ -1,11 +1,12 @@
 """Centralized Redis key patterns and status constants."""
 
-ORDER_STATUSES = ("pending", "preparing", "ready", "completed", "cancelled")
+ORDER_STATUSES = ("pending", "accepted", "preparing", "ready", "completed", "cancelled")
 
 VALID_STATUS_TRANSITIONS: dict[str, set[str]] = {
-    "pending": {"preparing", "cancelled"},
-    "preparing": {"ready", "cancelled"},
-    "ready": {"completed", "cancelled"},
+    "pending": {"accepted", "cancelled"},
+    "accepted": {"preparing", "cancelled"},
+    "preparing": {"ready"},
+    "ready": {"completed"},
     "completed": set(),
     "cancelled": set(),
 }

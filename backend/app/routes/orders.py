@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.dependencies.auth import get_current_user, require_role
 from app.redis_client import get_redis
 from app.schemas.auth import UserResponse
-from app.schemas.order import OrderCreate, OrderResponse, OrderStatus, OrderStatusUpdate
+from app.schemas.order import OrderCreate, OrderModify, OrderResponse, OrderStatus, OrderStatusUpdate
 from app.services import order_service
 from app.services.order_service import OrderServiceError
 
@@ -58,6 +58,20 @@ async def get_order(
     if order is None:
         raise HTTPException(status_code=404, detail=f"Order '{order_id}' not found")
     return order
+
+
+@router.patch("/{order_id}", response_model=OrderResponse)
+async def modify_order(
+    order_id: str,
+    payload: OrderModify,
+    redis: aioredis.Redis = Depends(get_redis),
+    _employee: UserResponse = Depends(require_role("EMPLOYEE")),
+):
+    """Modify an eligible (pending or accepted) order (EMPLOYEE only)."""
+    try:
+        return await order_service.modify_order(redis, order_id, payload)
+    except OrderServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
 
 @router.patch("/{order_id}/status", response_model=OrderResponse)

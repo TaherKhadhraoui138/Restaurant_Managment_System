@@ -1,11 +1,33 @@
+const TOKEN_STORAGE_KEY = "bistroflow_access_token";
+
 const api = {
+  getToken() {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  },
+
+  setToken(token) {
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  },
+
+  clearToken() {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  },
+
   async request(path, options = {}) {
+    const token = this.getToken();
+    const headers = {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    };
+
     const response = await fetch(path, {
-      headers: {
-        "Content-Type": "application/json",
-        ...(options.headers || {}),
-      },
       ...options,
+      headers,
     });
 
     if (response.status === 204) {
@@ -15,9 +37,33 @@ const api = {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       const message = data.detail || `Request failed (${response.status})`;
-      throw new Error(message);
+      if (response.status === 401 && !options.skipAuthReset && typeof window.handleUnauthorized === "function") {
+        window.handleUnauthorized(message);
+      }
+      const err = new Error(message);
+      err.status = response.status;
+      throw err;
     }
     return data;
+  },
+
+  login(username, password) {
+    return this.request("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+      skipAuthReset: true,
+    });
+  },
+
+  logout() {
+    return this.request("/api/auth/logout", {
+      method: "POST",
+      skipAuthReset: true,
+    });
+  },
+
+  getMe() {
+    return this.request("/api/auth/me", { skipAuthReset: true });
   },
 
   getHealth() {
