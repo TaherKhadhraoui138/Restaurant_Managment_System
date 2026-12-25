@@ -18,7 +18,7 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description="Create a Restaurant Management System user in Redis.")
     parser.add_argument("--username", required=True, help="Username (3-64 chars)")
     parser.add_argument("--password", required=True, help="Password (min 6 chars)")
-    parser.add_argument("--role", choices=["ADMIN", "EMPLOYEE"], default="ADMIN", help="User role")
+    parser.add_argument("--role", choices=["SUPER_ADMIN", "ADMIN", "EMPLOYEE"], default="ADMIN", help="User role")
     parser.add_argument("--inactive", action="store_true", help="Create user as inactive")
     args = parser.parse_args()
 

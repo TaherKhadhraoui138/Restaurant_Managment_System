@@ -7,7 +7,7 @@ import jwt
 import redis.asyncio as aioredis
 
 from app.config import get_settings
-from app.schemas.auth import UserCreate, UserResponse, UserRole
+from app.schemas.auth import UserCreate, UserResponse, UserRole, UserUpdate
 from app.services.redis_keys import (
     SEQ_USER,
     USERS_SET,
@@ -85,6 +85,80 @@ async def get_user_by_id(redis: aioredis.Redis, user_id: str) -> Optional[UserRe
     if not data:
         return None
     return _deserialize_user(user_id, data)
+
+
+async def list_users(redis: aioredis.Redis) -> list[UserResponse]:
+    """List all users stored in SET users and HASH user:{id}."""
+    user_ids = sorted(
+        await redis.smembers(USERS_SET),
+        key=lambda x: int(x) if x.isdigit() else x,
+    )
+    if not user_ids:
+        return []
+
+    pipe = redis.pipeline(transaction=False)
+    for uid in user_ids:
+        pipe.hgetall(user_key(uid))
+    rows = await pipe.execute()
+
+    users: list[UserResponse] = []
+    for uid, data in zip(user_ids, rows):
+        if data:
+            users.append(_deserialize_user(uid, data))
+    return users
+
+
+async def update_user(
+    redis: aioredis.Redis,
+    user_id: str,
+    payload: UserUpdate,
+    acting_user_id: Optional[str] = None,
+) -> Optional[UserResponse]:
+    """Update a user's role, active status, or password."""
+    key = user_key(user_id)
+    if not await redis.exists(key):
+        return None
+
+    if acting_user_id and user_id == acting_user_id:
+        if payload.active is False:
+            raise AuthError("You cannot deactivate your own account", status_code=400)
+        if payload.role is not None and payload.role != "SUPER_ADMIN":
+            raise AuthError("You cannot demote your own SUPER_ADMIN role", status_code=400)
+
+    updates: dict[str, str] = {}
+    if payload.role is not None:
+        updates["role"] = payload.role
+    if payload.active is not None:
+        updates["active"] = "1" if payload.active else "0"
+    if payload.password is not None:
+        updates["password_hash"] = hash_password(payload.password)
+
+    if updates:
+        await redis.hset(key, mapping=updates)
+    return await get_user_by_id(redis, user_id)
+
+
+async def delete_user(
+    redis: aioredis.Redis,
+    user_id: str,
+    acting_user_id: Optional[str] = None,
+) -> bool:
+    """Delete a user HASH, username index, and SET membership."""
+    if acting_user_id and user_id == acting_user_id:
+        raise AuthError("You cannot delete your own account", status_code=400)
+
+    key = user_key(user_id)
+    data = await redis.hgetall(key)
+    if not data:
+        return False
+
+    pipe = redis.pipeline(transaction=True)
+    pipe.delete(key)
+    pipe.srem(USERS_SET, user_id)
+    if data.get("username"):
+        pipe.delete(username_index_key(data["username"]))
+    await pipe.execute()
+    return True
 
 
 async def get_user_record_by_username(

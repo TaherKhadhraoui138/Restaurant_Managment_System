@@ -44,7 +44,11 @@ async def _run_auth_tests() -> None:
         assert verify_password(raw_pw, hashed) is True
         assert verify_password("WrongPass", hashed) is False
 
-        # 2. Seed users in Redis (ADMIN, EMPLOYEE, INACTIVE)
+        # 2. Seed users in Redis (SUPER_ADMIN, ADMIN, EMPLOYEE, INACTIVE)
+        super_user = await create_user(
+            test_redis,
+            UserCreate(username="super1", password="SuperPassword1!", role="SUPER_ADMIN", active=True),
+        )
         admin_user = await create_user(
             test_redis,
             UserCreate(username="admin1", password="AdminPassword1!", role="ADMIN", active=True),
@@ -106,8 +110,17 @@ async def _run_auth_tests() -> None:
             emp_token = r_emp_login.json()["access_token"]
             assert r_emp_login.json()["user"]["role"] == "EMPLOYEE"
 
+            r_super_login = await client.post(
+                "/api/auth/login",
+                json={"username": "super1", "password": "SuperPassword1!"},
+            )
+            assert r_super_login.status_code == 200
+            super_token = r_super_login.json()["access_token"]
+            assert r_super_login.json()["user"]["role"] == "SUPER_ADMIN"
+
             admin_headers = {"Authorization": f"Bearer {admin_token}"}
             emp_headers = {"Authorization": f"Bearer {emp_token}"}
+            super_headers = {"Authorization": f"Bearer {super_token}"}
 
             # 7. /api/auth/me
             me_res = await client.get("/api/auth/me", headers=emp_headers)
@@ -128,6 +141,32 @@ async def _run_auth_tests() -> None:
                 json={"username": "rogue", "password": "Password123!", "role": "ADMIN"},
             )
             assert r_emp_create_user.status_code == 403
+
+            # Regular ADMIN cannot manage users (403); SUPER_ADMIN can (201/200/204)
+            assert (await client.get("/api/auth/users", headers=admin_headers)).status_code == 403
+
+            created_u = await client.post(
+                "/api/auth/users",
+                headers=super_headers,
+                json={"username": "managed_emp", "password": "Password123!", "role": "EMPLOYEE"},
+            )
+            assert created_u.status_code == 201
+            managed_id = created_u.json()["id"]
+
+            listed_u = await client.get("/api/auth/users", headers=super_headers)
+            assert listed_u.status_code == 200
+            assert any(u["id"] == managed_id for u in listed_u.json())
+
+            updated_u = await client.patch(
+                f"/api/auth/users/{managed_id}",
+                headers=super_headers,
+                json={"role": "ADMIN", "active": False},
+            )
+            assert updated_u.status_code == 200
+            assert updated_u.json()["role"] == "ADMIN"
+            assert updated_u.json()["active"] is False
+
+            assert (await client.delete(f"/api/auth/users/{managed_id}", headers=super_headers)).status_code == 204
 
             # 9. Admin accessing admin endpoint -> 201
             r_admin_create_prod = await client.post(

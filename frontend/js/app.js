@@ -3,6 +3,7 @@ const state = {
   currentView: "dashboard",
   products: [],
   orders: [],
+  users: [],
   stats: {
     total_orders: 0,
     total_customers: 0,
@@ -20,11 +21,13 @@ const state = {
 const ROLE_DEFAULT_VIEW = {
   EMPLOYEE: "dashboard",
   ADMIN: "kitchen",
+  SUPER_ADMIN: "users",
 };
 
 const ROLE_ALLOWED_VIEWS = {
   EMPLOYEE: ["dashboard", "new-order", "orders", "history"],
   ADMIN: ["kitchen", "completed", "menu", "history"],
+  SUPER_ADMIN: ["users", "kitchen", "completed", "menu", "history"],
 };
 
 const VIEW_TITLES = {
@@ -34,6 +37,7 @@ const VIEW_TITLES = {
   kitchen: "Kitchen Dashboard",
   completed: "Completed Orders",
   menu: "Menu Management",
+  users: "User Management",
   history: "Order History",
 };
 
@@ -96,14 +100,19 @@ function setConnectionIndicator(ok, text) {
 async function refreshAllData() {
   state.isLoading = true;
   try {
-    const [products, orders, stats] = await Promise.all([
+    const requests = [
       window.api.listProducts(),
       window.api.listOrders(),
       window.api.getOrderStats(),
-    ]);
+    ];
+    if (state.currentUser?.role === "SUPER_ADMIN") {
+      requests.push(window.api.listUsers());
+    }
+    const [products, orders, stats, users] = await Promise.all(requests);
     state.products = products;
     state.orders = orders;
     state.stats = stats;
+    if (users) state.users = users;
     setConnectionIndicator(true, "API & Redis Connected");
     renderCurrentView();
   } catch (err) {
@@ -145,6 +154,7 @@ function renderCurrentView() {
   else if (state.currentView === "kitchen") renderKitchen(root);
   else if (state.currentView === "completed") renderCompletedOrders(root);
   else if (state.currentView === "menu") renderMenu(root);
+  else if (state.currentView === "users") renderUsers(root);
   else if (state.currentView === "history") renderHistory(root);
 }
 
@@ -228,6 +238,171 @@ function renderDashboard(root) {
   document.getElementById("dash-go-orders")?.addEventListener("click", () => switchView("orders"));
   root.querySelectorAll(".view-order-btn").forEach((btn) => {
     btn.addEventListener("click", () => showOrderModal(btn.dataset.id));
+  });
+}
+
+/* SUPER_ADMIN: USER MANAGEMENT VIEW */
+function renderUsers(root) {
+  root.innerHTML = `
+    <div class="card">
+      <div class="section-header">
+        <h2 class="section-title">User Management</h2>
+        <button class="btn btn-primary btn-sm" id="add-user-btn">+ Create User</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Username</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th>Created</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${state.users
+              .map(
+                (u) => `
+              <tr>
+                <td>#${escapeHtml(u.id)}</td>
+                <td><strong>${escapeHtml(u.username)}</strong></td>
+                <td><span class="badge badge-accepted">${escapeHtml(u.role)}</span></td>
+                <td>
+                  <span class="badge ${u.active ? "badge-ready" : "badge-cancelled"}">
+                    ${u.active ? "Active" : "Inactive"}
+                  </span>
+                </td>
+                <td>${formatTime(u.created_at)}</td>
+                <td>
+                  <button class="btn btn-secondary btn-sm edit-user-btn" data-id="${escapeHtml(u.id)}">Edit</button>
+                  ${
+                    u.id !== state.currentUser?.id
+                      ? `<button class="btn btn-secondary btn-sm toggle-user-btn" data-id="${escapeHtml(u.id)}">
+                          ${u.active ? "Deactivate" : "Activate"}
+                        </button>
+                        <button class="btn btn-danger btn-sm delete-user-btn" data-id="${escapeHtml(u.id)}">Delete</button>`
+                      : `<span style="color:var(--text-muted); font-size:0.8rem; margin-left:0.25rem;">Current user</span>`
+                  }
+                </td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("add-user-btn")?.addEventListener("click", openCreateUserModal);
+  root.querySelectorAll(".edit-user-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openEditUserModal(btn.dataset.id));
+  });
+  root.querySelectorAll(".toggle-user-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const u = state.users.find((item) => item.id === btn.dataset.id);
+      if (!u) return;
+      try {
+        await window.api.updateUser(u.id, { active: !u.active });
+        showToast(`User ${u.username} ${!u.active ? "activated" : "deactivated"}`);
+        await refreshAllData();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+  root.querySelectorAll(".delete-user-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await window.api.deleteUser(btn.dataset.id);
+        showToast("User deleted");
+        await refreshAllData();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+}
+
+function openCreateUserModal() {
+  openModal(
+    "Create User Account",
+    `<form id="create-user-form">
+      <div class="form-group">
+        <label class="form-label">Username *</label>
+        <input class="input" id="new-user-name" minlength="3" required placeholder="e.g. server2" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password *</label>
+        <input class="input" id="new-user-pass" type="password" minlength="6" required placeholder="Min 6 characters" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Role *</label>
+        <select class="select" id="new-user-role">
+          <option value="EMPLOYEE">EMPLOYEE (Server / Orders)</option>
+          <option value="ADMIN">ADMIN (Kitchen / Menu)</option>
+          <option value="SUPER_ADMIN">SUPER_ADMIN (Full + Users)</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;">Create User</button>
+    </form>`
+  );
+
+  document.getElementById("create-user-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await window.api.createUser({
+        username: document.getElementById("new-user-name").value.trim(),
+        password: document.getElementById("new-user-pass").value,
+        role: document.getElementById("new-user-role").value,
+        active: true,
+      });
+      closeModal();
+      showToast("User created");
+      await refreshAllData();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+}
+
+function openEditUserModal(userId) {
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) return;
+
+  openModal(
+    `Edit User: ${user.username}`,
+    `<form id="edit-user-form">
+      <div class="form-group">
+        <label class="form-label">Role</label>
+        <select class="select" id="edit-user-role">
+          <option value="EMPLOYEE" ${user.role === "EMPLOYEE" ? "selected" : ""}>EMPLOYEE</option>
+          <option value="ADMIN" ${user.role === "ADMIN" ? "selected" : ""}>ADMIN</option>
+          <option value="SUPER_ADMIN" ${user.role === "SUPER_ADMIN" ? "selected" : ""}>SUPER_ADMIN</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">New Password (leave blank to keep current)</label>
+        <input class="input" id="edit-user-pass" type="password" minlength="6" placeholder="Optional new password" />
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;">Save Changes</button>
+    </form>`
+  );
+
+  document.getElementById("edit-user-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = { role: document.getElementById("edit-user-role").value };
+    const newPass = document.getElementById("edit-user-pass").value;
+    if (newPass) payload.password = newPass;
+    try {
+      await window.api.updateUser(user.id, payload);
+      closeModal();
+      showToast("User updated");
+      await refreshAllData();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   });
 }
 
@@ -785,6 +960,171 @@ function renderCompletedOrders(root) {
   });
 }
 
+/* SUPER_ADMIN: USER MANAGEMENT VIEW */
+function renderUsers(root) {
+  root.innerHTML = `
+    <div class="card">
+      <div class="section-header">
+        <h2 class="section-title">User Management</h2>
+        <button class="btn btn-primary btn-sm" id="add-user-btn">+ Create User</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Username</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th>Created</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${state.users
+              .map(
+                (u) => `
+              <tr>
+                <td>#${escapeHtml(u.id)}</td>
+                <td><strong>${escapeHtml(u.username)}</strong></td>
+                <td><span class="badge badge-accepted">${escapeHtml(u.role)}</span></td>
+                <td>
+                  <span class="badge ${u.active ? "badge-ready" : "badge-cancelled"}">
+                    ${u.active ? "Active" : "Inactive"}
+                  </span>
+                </td>
+                <td>${formatTime(u.created_at)}</td>
+                <td>
+                  <button class="btn btn-secondary btn-sm edit-user-btn" data-id="${escapeHtml(u.id)}">Edit</button>
+                  ${
+                    u.id !== state.currentUser?.id
+                      ? `<button class="btn btn-secondary btn-sm toggle-user-btn" data-id="${escapeHtml(u.id)}">
+                          ${u.active ? "Deactivate" : "Activate"}
+                        </button>
+                        <button class="btn btn-danger btn-sm delete-user-btn" data-id="${escapeHtml(u.id)}">Delete</button>`
+                      : `<span style="color:var(--text-muted); font-size:0.8rem; margin-left:0.25rem;">Current user</span>`
+                  }
+                </td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("add-user-btn")?.addEventListener("click", openCreateUserModal);
+  root.querySelectorAll(".edit-user-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openEditUserModal(btn.dataset.id));
+  });
+  root.querySelectorAll(".toggle-user-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const u = state.users.find((item) => item.id === btn.dataset.id);
+      if (!u) return;
+      try {
+        await window.api.updateUser(u.id, { active: !u.active });
+        showToast(`User ${u.username} ${!u.active ? "activated" : "deactivated"}`);
+        await refreshAllData();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+  root.querySelectorAll(".delete-user-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await window.api.deleteUser(btn.dataset.id);
+        showToast("User deleted");
+        await refreshAllData();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+}
+
+function openCreateUserModal() {
+  openModal(
+    "Create User Account",
+    `<form id="create-user-form">
+      <div class="form-group">
+        <label class="form-label">Username *</label>
+        <input class="input" id="new-user-name" minlength="3" required placeholder="e.g. server2" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password *</label>
+        <input class="input" id="new-user-pass" type="password" minlength="6" required placeholder="Min 6 characters" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Role *</label>
+        <select class="select" id="new-user-role">
+          <option value="EMPLOYEE">EMPLOYEE (Server / Orders)</option>
+          <option value="ADMIN">ADMIN (Kitchen / Menu)</option>
+          <option value="SUPER_ADMIN">SUPER_ADMIN (Full + Users)</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;">Create User</button>
+    </form>`
+  );
+
+  document.getElementById("create-user-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await window.api.createUser({
+        username: document.getElementById("new-user-name").value.trim(),
+        password: document.getElementById("new-user-pass").value,
+        role: document.getElementById("new-user-role").value,
+        active: true,
+      });
+      closeModal();
+      showToast("User created");
+      await refreshAllData();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+}
+
+function openEditUserModal(userId) {
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) return;
+
+  openModal(
+    `Edit User: ${user.username}`,
+    `<form id="edit-user-form">
+      <div class="form-group">
+        <label class="form-label">Role</label>
+        <select class="select" id="edit-user-role">
+          <option value="EMPLOYEE" ${user.role === "EMPLOYEE" ? "selected" : ""}>EMPLOYEE</option>
+          <option value="ADMIN" ${user.role === "ADMIN" ? "selected" : ""}>ADMIN</option>
+          <option value="SUPER_ADMIN" ${user.role === "SUPER_ADMIN" ? "selected" : ""}>SUPER_ADMIN</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">New Password (leave blank to keep current)</label>
+        <input class="input" id="edit-user-pass" type="password" minlength="6" placeholder="Optional new password" />
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;">Save Changes</button>
+    </form>`
+  );
+
+  document.getElementById("edit-user-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = { role: document.getElementById("edit-user-role").value };
+    const newPass = document.getElementById("edit-user-pass").value;
+    if (newPass) payload.password = newPass;
+    try {
+      await window.api.updateUser(user.id, payload);
+      closeModal();
+      showToast("User updated");
+      await refreshAllData();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+}
+
 /* 5. ORDER HISTORY VIEW */
 function renderHistory(root) {
   const query = state.historySearch.trim().toLowerCase();
@@ -863,6 +1203,171 @@ function renderHistory(root) {
   });
   root.querySelectorAll(".view-order-btn").forEach((btn) => {
     btn.addEventListener("click", () => showOrderModal(btn.dataset.id));
+  });
+}
+
+/* SUPER_ADMIN: USER MANAGEMENT VIEW */
+function renderUsers(root) {
+  root.innerHTML = `
+    <div class="card">
+      <div class="section-header">
+        <h2 class="section-title">User Management</h2>
+        <button class="btn btn-primary btn-sm" id="add-user-btn">+ Create User</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Username</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th>Created</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${state.users
+              .map(
+                (u) => `
+              <tr>
+                <td>#${escapeHtml(u.id)}</td>
+                <td><strong>${escapeHtml(u.username)}</strong></td>
+                <td><span class="badge badge-accepted">${escapeHtml(u.role)}</span></td>
+                <td>
+                  <span class="badge ${u.active ? "badge-ready" : "badge-cancelled"}">
+                    ${u.active ? "Active" : "Inactive"}
+                  </span>
+                </td>
+                <td>${formatTime(u.created_at)}</td>
+                <td>
+                  <button class="btn btn-secondary btn-sm edit-user-btn" data-id="${escapeHtml(u.id)}">Edit</button>
+                  ${
+                    u.id !== state.currentUser?.id
+                      ? `<button class="btn btn-secondary btn-sm toggle-user-btn" data-id="${escapeHtml(u.id)}">
+                          ${u.active ? "Deactivate" : "Activate"}
+                        </button>
+                        <button class="btn btn-danger btn-sm delete-user-btn" data-id="${escapeHtml(u.id)}">Delete</button>`
+                      : `<span style="color:var(--text-muted); font-size:0.8rem; margin-left:0.25rem;">Current user</span>`
+                  }
+                </td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  document.getElementById("add-user-btn")?.addEventListener("click", openCreateUserModal);
+  root.querySelectorAll(".edit-user-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openEditUserModal(btn.dataset.id));
+  });
+  root.querySelectorAll(".toggle-user-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const u = state.users.find((item) => item.id === btn.dataset.id);
+      if (!u) return;
+      try {
+        await window.api.updateUser(u.id, { active: !u.active });
+        showToast(`User ${u.username} ${!u.active ? "activated" : "deactivated"}`);
+        await refreshAllData();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+  root.querySelectorAll(".delete-user-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await window.api.deleteUser(btn.dataset.id);
+        showToast("User deleted");
+        await refreshAllData();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+}
+
+function openCreateUserModal() {
+  openModal(
+    "Create User Account",
+    `<form id="create-user-form">
+      <div class="form-group">
+        <label class="form-label">Username *</label>
+        <input class="input" id="new-user-name" minlength="3" required placeholder="e.g. server2" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password *</label>
+        <input class="input" id="new-user-pass" type="password" minlength="6" required placeholder="Min 6 characters" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Role *</label>
+        <select class="select" id="new-user-role">
+          <option value="EMPLOYEE">EMPLOYEE (Server / Orders)</option>
+          <option value="ADMIN">ADMIN (Kitchen / Menu)</option>
+          <option value="SUPER_ADMIN">SUPER_ADMIN (Full + Users)</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;">Create User</button>
+    </form>`
+  );
+
+  document.getElementById("create-user-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await window.api.createUser({
+        username: document.getElementById("new-user-name").value.trim(),
+        password: document.getElementById("new-user-pass").value,
+        role: document.getElementById("new-user-role").value,
+        active: true,
+      });
+      closeModal();
+      showToast("User created");
+      await refreshAllData();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+}
+
+function openEditUserModal(userId) {
+  const user = state.users.find((u) => u.id === userId);
+  if (!user) return;
+
+  openModal(
+    `Edit User: ${user.username}`,
+    `<form id="edit-user-form">
+      <div class="form-group">
+        <label class="form-label">Role</label>
+        <select class="select" id="edit-user-role">
+          <option value="EMPLOYEE" ${user.role === "EMPLOYEE" ? "selected" : ""}>EMPLOYEE</option>
+          <option value="ADMIN" ${user.role === "ADMIN" ? "selected" : ""}>ADMIN</option>
+          <option value="SUPER_ADMIN" ${user.role === "SUPER_ADMIN" ? "selected" : ""}>SUPER_ADMIN</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">New Password (leave blank to keep current)</label>
+        <input class="input" id="edit-user-pass" type="password" minlength="6" placeholder="Optional new password" />
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;">Save Changes</button>
+    </form>`
+  );
+
+  document.getElementById("edit-user-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = { role: document.getElementById("edit-user-role").value };
+    const newPass = document.getElementById("edit-user-pass").value;
+    if (newPass) payload.password = newPass;
+    try {
+      await window.api.updateUser(user.id, payload);
+      closeModal();
+      showToast("User updated");
+      await refreshAllData();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
   });
 }
 

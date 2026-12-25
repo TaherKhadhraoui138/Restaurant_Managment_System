@@ -2,7 +2,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-UserRole = Literal["EMPLOYEE", "ADMIN"]
+UserRole = Literal["EMPLOYEE", "ADMIN", "SUPER_ADMIN"]
 
 
 class UserCreate(BaseModel):
@@ -10,6 +10,12 @@ class UserCreate(BaseModel):
     password: str = Field(..., min_length=6, max_length=128)
     role: UserRole = "EMPLOYEE"
     active: bool = True
+
+
+class UserUpdate(BaseModel):
+    role: Optional[UserRole] = None
+    active: Optional[bool] = None
+    password: Optional[str] = Field(default=None, min_length=6, max_length=128)
 
 
 class UserResponse(BaseModel):

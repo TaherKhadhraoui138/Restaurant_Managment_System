@@ -79,7 +79,7 @@ async def update_order_status(
     order_id: str,
     payload: OrderStatusUpdate,
     redis: aioredis.Redis = Depends(get_redis),
-    _admin: UserResponse = Depends(require_role("ADMIN")),
+    _admin: UserResponse = Depends(require_role("ADMIN", "SUPER_ADMIN")),
 ):
     """Atomically transition an order to a new status (ADMIN only)."""
     try:

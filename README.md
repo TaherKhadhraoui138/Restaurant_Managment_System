@@ -38,16 +38,19 @@ Key variables in `backend/.env`:
 - `JWT_ALGORITHM` (`HS256`)
 - `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` (`60`)
 
-### 4. Create the Initial Administrator & Employee Accounts
+### 4. Create the Initial Super Admin, Admin & Employee Accounts
 Public admin registration is intentionally disabled. Use the development CLI script from the project root:
 ```powershell
+# Create initial SUPER_ADMIN (User Management + Full Admin)
+backend\.venv\Scripts\python.exe scripts\create_user.py --username superadmin --password SuperAdmin1! --role SUPER_ADMIN
+
 # Create initial ADMIN (Kitchen / Manager)
 backend\.venv\Scripts\python.exe scripts\create_user.py --username admin1 --password AdminPassword1! --role ADMIN
 
 # Create an EMPLOYEE (Server / Cashier)
 backend\.venv\Scripts\python.exe scripts\create_user.py --username employee1 --password EmpPassword1! --role EMPLOYEE
 ```
-Once logged in as `ADMIN`, you can also create additional employee or admin accounts via `POST /api/auth/users`.
+Once logged in as `SUPER_ADMIN`, you can create, edit, activate/deactivate, reset passwords for, and delete user accounts from the **User Management** UI or via `/api/auth/users`.
 
 ### 5. Seed Sample Menu & Orders (Optional)
 ```powershell
@@ -84,8 +87,13 @@ Open `http://localhost:8000/` and sign in with your `EMPLOYEE` or `ADMIN` creden
   - View all orders and stats
   - Advance order workflow: `pending -> accepted -> preparing -> ready -> completed` (`PATCH /api/orders/{id}/status`)
   - Add, edit, enable/disable, and delete menu products (`POST/PUT/DELETE /api/products`)
-  - Create user accounts (`POST /api/auth/users`)
 - **UI Views**: Kitchen Dashboard (4-column Kanban: Pending, Accepted, Preparing, Ready), Completed Orders, Menu Management, Order History.
+
+### `SUPER_ADMIN` (System & User Administrator)
+- **Allowed actions**:
+  - All `ADMIN` capabilities (kitchen workflow + menu management)
+  - List, create, update (role, active status, password), and delete users (`GET/POST /api/auth/users`, `PATCH/DELETE /api/auth/users/{id}`)
+- **UI Views**: User Management, Kitchen Dashboard, Completed Orders, Menu Management, Order History.
 
 ---
 

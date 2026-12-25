@@ -66,6 +66,30 @@ const api = {
     return this.request("/api/auth/me", { skipAuthReset: true });
   },
 
+  listUsers() {
+    return this.request("/api/auth/users");
+  },
+
+  createUser(payload) {
+    return this.request("/api/auth/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateUser(id, payload) {
+    return this.request(`/api/auth/users/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteUser(id) {
+    return this.request(`/api/auth/users/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+
   getHealth() {
     return this.request("/api/health");
   },

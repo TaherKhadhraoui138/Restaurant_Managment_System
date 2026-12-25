@@ -31,7 +31,7 @@ async def list_products(
 async def create_product(
     payload: ProductCreate,
     redis: aioredis.Redis = Depends(get_redis),
-    _admin: UserResponse = Depends(require_role("ADMIN")),
+    _admin: UserResponse = Depends(require_role("ADMIN", "SUPER_ADMIN")),
 ):
     """Create a new menu product (ADMIN only)."""
     return await product_service.create_product(redis, payload)
@@ -42,7 +42,7 @@ async def update_product(
     product_id: str,
     payload: ProductUpdate,
     redis: aioredis.Redis = Depends(get_redis),
-    _admin: UserResponse = Depends(require_role("ADMIN")),
+    _admin: UserResponse = Depends(require_role("ADMIN", "SUPER_ADMIN")),
 ):
     """Update an existing menu product (ADMIN only)."""
     product = await product_service.update_product(redis, product_id, payload)
@@ -55,7 +55,7 @@ async def update_product(
 async def delete_product(
     product_id: str,
     redis: aioredis.Redis = Depends(get_redis),
-    _admin: UserResponse = Depends(require_role("ADMIN")),
+    _admin: UserResponse = Depends(require_role("ADMIN", "SUPER_ADMIN")),
 ):
     """Delete a menu product (ADMIN only)."""
     deleted = await product_service.delete_product(redis, product_id)
