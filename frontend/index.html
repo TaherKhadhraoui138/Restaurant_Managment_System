@@ -7,7 +7,34 @@
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <!-- Login Screen -->
+  <div class="login-screen" id="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <div class="brand-icon">BF</div>
+        <div>
+          <div class="brand-title" style="color: var(--text-primary);">BistroFlow</div>
+          <div class="brand-subtitle" style="color: var(--text-secondary);">Restaurant Order Management</div>
+        </div>
+      </div>
+      <h1 class="login-heading">Sign in to your account</h1>
+      <p class="login-sub">Enter your employee or administrator credentials.</p>
+      <div class="login-error hidden" id="login-error" role="alert"></div>
+      <form id="login-form" novalidate>
+        <div class="form-group">
+          <label class="form-label" for="login-username">Username</label>
+          <input class="input" id="login-username" name="username" autocomplete="username" placeholder="e.g. employee1 or admin1" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="login-password">Password</label>
+          <input class="input" id="login-password" name="password" type="password" autocomplete="current-password" placeholder="Enter password" required />
+        </div>
+        <button type="submit" class="btn btn-primary login-submit" id="login-submit-btn">Sign In</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="app-shell hidden" id="app-shell">
     <!-- Dark Sidebar -->
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-brand">
@@ -18,31 +45,50 @@
         </div>
       </div>
 
-      <nav class="sidebar-nav" aria-label="Main navigation">
-        <button class="nav-item active" data-view="dashboard">
+      <nav class="sidebar-nav" id="sidebar-nav" aria-label="Main navigation">
+        <button class="nav-item active" data-view="dashboard" data-roles="EMPLOYEE">
           <span class="nav-icon">&#9635;</span>
           <span>Dashboard</span>
         </button>
-        <button class="nav-item" data-view="new-order">
+        <button class="nav-item" data-view="new-order" data-roles="EMPLOYEE">
           <span class="nav-icon">&#43;</span>
           <span>New Order</span>
         </button>
-        <button class="nav-item" data-view="kitchen">
+        <button class="nav-item" data-view="orders" data-roles="EMPLOYEE">
+          <span class="nav-icon">&#128203;</span>
+          <span>Orders</span>
+        </button>
+        <button class="nav-item" data-view="kitchen" data-roles="ADMIN,SUPER_ADMIN">
           <span class="nav-icon">&#9832;</span>
-          <span>Kitchen Orders</span>
+          <span>Kitchen Dashboard</span>
           <span class="nav-badge" id="kitchen-badge">0</span>
         </button>
-        <button class="nav-item" data-view="menu">
-          <span class="nav-icon">&#9776;</span>
-          <span>Menu</span>
+        <button class="nav-item" data-view="completed" data-roles="ADMIN,SUPER_ADMIN">
+          <span class="nav-icon">&#10003;</span>
+          <span>Completed Orders</span>
         </button>
-        <button class="nav-item" data-view="history">
+        <button class="nav-item" data-view="menu" data-roles="ADMIN,SUPER_ADMIN">
+          <span class="nav-icon">&#9776;</span>
+          <span>Menu Management</span>
+        </button>
+        <button class="nav-item" data-view="users" data-roles="SUPER_ADMIN">
+          <span class="nav-icon">&#128101;</span>
+          <span>User Management</span>
+        </button>
+        <button class="nav-item" data-view="history" data-roles="EMPLOYEE,ADMIN,SUPER_ADMIN">
           <span class="nav-icon">&#128337;</span>
           <span>Order History</span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
+        <div class="user-card" id="user-card">
+          <div class="user-meta">
+            <span class="user-name" id="current-username">-</span>
+            <span class="role-badge" id="current-role">-</span>
+          </div>
+          <button class="btn btn-secondary btn-sm logout-btn" id="logout-btn" type="button">Logout</button>
+        </div>
         <div class="connection-pill" id="ws-status">
           <span class="dot dot-ok"></span>
           <span id="ws-status-text">System Ready</span>
@@ -59,7 +105,7 @@
         </div>
         <div class="topbar-right">
           <span class="topbar-date" id="topbar-date"></span>
-          <button class="btn btn-primary btn-sm" id="quick-new-order-btn">+ New Order</button>
+          <button class="btn btn-primary btn-sm hidden" id="quick-new-order-btn">+ New Order</button>
         </div>
       </header>
 

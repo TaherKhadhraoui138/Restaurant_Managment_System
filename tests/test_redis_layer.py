@@ -87,10 +87,15 @@ async def _run_redis_layer_checks() -> None:
         assert await redis_client.sismember(CUSTOMERS_SET, order.customer_id) == 1
         assert await redis_client.hget(customer_key(order.customer_id), "orders_count") == "1"
 
-        # 4. Atomic status transitions: pending -> preparing -> ready -> completed
+        # 4. Atomic status transitions: pending -> accepted -> preparing -> ready -> completed
+        order = await update_order_status(redis_client, order.id, "accepted")
+        assert order.status == "accepted"
+        assert await redis_client.lrange(status_list_key("pending"), 0, -1) == []
+        assert await redis_client.lrange(status_list_key("accepted"), 0, -1) == [order.id]
+
         order = await update_order_status(redis_client, order.id, "preparing")
         assert order.status == "preparing"
-        assert await redis_client.lrange(status_list_key("pending"), 0, -1) == []
+        assert await redis_client.lrange(status_list_key("accepted"), 0, -1) == []
         assert await redis_client.lrange(status_list_key("preparing"), 0, -1) == [order.id]
 
         order = await update_order_status(redis_client, order.id, "ready")
@@ -122,7 +127,7 @@ async def _run_redis_layer_checks() -> None:
 
         # 6. Verify Pub/Sub events were received
         received_events = []
-        for _ in range(4):
+        for _ in range(5):
             msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
             if msg and msg["type"] == "message":
                 received_events.append(json.loads(msg["data"])["event"])
@@ -130,10 +135,11 @@ async def _run_redis_layer_checks() -> None:
         await pubsub.aclose()
 
         assert received_events == [
-            "order.created",
-            "order.status_changed",
-            "order.status_changed",
-            "order.status_changed",
+            "order_created",
+            "order_accepted",
+            "order_preparing",
+            "order_ready",
+            "order_completed",
         ]
     finally:
         await redis_client.flushdb()
