@@ -2,7 +2,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-OrderStatus = Literal["pending", "preparing", "ready", "completed", "cancelled"]
+OrderStatus = Literal["pending", "accepted", "preparing", "ready", "completed", "cancelled"]
 
 
 class OrderItemInput(BaseModel):
@@ -29,6 +29,12 @@ class OrderCreate(BaseModel):
 
 class OrderStatusUpdate(BaseModel):
     status: OrderStatus
+
+
+class OrderModify(BaseModel):
+    table_number: Optional[str] = Field(default=None, max_length=20)
+    notes: Optional[str] = Field(default=None, max_length=500)
+    items: Optional[list[OrderItemInput]] = Field(default=None, min_length=1)
 
 
 class OrderResponse(BaseModel):

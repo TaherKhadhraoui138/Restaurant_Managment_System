@@ -4,7 +4,7 @@ from typing import Optional
 
 import redis.asyncio as aioredis
 
-from app.schemas.order import OrderCreate, OrderItem, OrderResponse, OrderStatus
+from app.schemas.order import OrderCreate, OrderItem, OrderModify, OrderResponse, OrderStatus
 from app.services.customer_service import upsert_customer
 from app.services.product_service import get_product
 from app.services.pubsub_service import publish_event
@@ -53,6 +53,7 @@ local old_list = 'orders:' .. old_status
 local new_list = 'orders:' .. new_status
 
 redis.call('LREM', old_list, 0, ARGV[1])
+redis.call('LREM', new_list, 0, ARGV[1])
 redis.call('RPUSH', new_list, ARGV[1])
 redis.call('HSET', KEYS[1], 'status', new_status, 'updated_at', ARGV[3])
 
@@ -144,7 +145,7 @@ async def create_order(redis: aioredis.Redis, payload: OrderCreate) -> OrderResp
     order = _deserialize_order(order_id, mapping)
     await publish_event(
         redis,
-        "order.created",
+        "order_created",
         {
             "order_id": order.id,
             "status": order.status,
@@ -236,7 +237,7 @@ async def update_order_status(
     if order is None:
         raise OrderServiceError(f"Order '{order_id}' not found after update", status_code=404)
 
-    event_name = "order.cancelled" if new_status == "cancelled" else "order.status_changed"
+    event_name = f"order_{new_status}"
     await publish_event(
         redis,
         event_name,
@@ -250,6 +251,57 @@ async def update_order_status(
         },
     )
     return order
+
+
+async def modify_order(
+    redis: aioredis.Redis,
+    order_id: str,
+    payload: OrderModify,
+) -> OrderResponse:
+    """Modify an eligible order (pending or accepted) before preparation starts."""
+    existing = await get_order(redis, order_id)
+    if existing is None:
+        raise OrderServiceError(f"Order '{order_id}' not found", status_code=404)
+    if existing.status not in ("pending", "accepted"):
+        raise OrderServiceError(
+            f"Order '{order_id}' cannot be modified once status is '{existing.status}'",
+            status_code=400,
+        )
+
+    updates: dict[str, str] = {"updated_at": str(time.time())}
+    if payload.table_number is not None:
+        updates["table_number"] = payload.table_number
+    if payload.notes is not None:
+        updates["notes"] = payload.notes
+
+    if payload.items is not None:
+        order_items: list[OrderItem] = []
+        total_amount = 0.0
+        for item_in in payload.items:
+            product = await get_product(redis, item_in.product_id)
+            if product is None:
+                raise OrderServiceError(f"Product '{item_in.product_id}' not found", status_code=404)
+            if not product.available:
+                raise OrderServiceError(f"Product '{product.name}' is currently unavailable", status_code=400)
+            subtotal = round(product.price * item_in.quantity, 2)
+            total_amount = round(total_amount + subtotal, 2)
+            order_items.append(
+                OrderItem(
+                    product_id=product.id,
+                    name=product.name,
+                    unit_price=product.price,
+                    quantity=item_in.quantity,
+                    subtotal=subtotal,
+                )
+            )
+        updates["items"] = json.dumps([item.model_dump() for item in order_items])
+        updates["total_amount"] = f"{total_amount:.2f}"
+
+    await redis.hset(order_key(order_id), mapping=updates)
+    updated = await get_order(redis, order_id)
+    if updated is None:
+        raise OrderServiceError(f"Order '{order_id}' not found after update", status_code=404)
+    return updated
 
 
 async def cancel_order(redis: aioredis.Redis, order_id: str) -> OrderResponse:
@@ -279,6 +331,9 @@ async def get_order_stats(redis: aioredis.Redis) -> dict:
         "total_revenue": total_revenue,
         "counts_by_status": status_counts,
         "active_orders": (
-            status_counts["pending"] + status_counts["preparing"] + status_counts["ready"]
+            status_counts["pending"]
+            + status_counts["accepted"]
+            + status_counts["preparing"]
+            + status_counts["ready"]
         ),
     }

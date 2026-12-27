@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.redis_client import check_redis_connection, close_redis
-from app.routes import customers, orders, products, ws
+from app.routes import auth, customers, orders, products, ws
 from app.websocket.manager import redis_event_listener, ws_manager
 
 settings = get_settings()
@@ -60,6 +60,7 @@ async def health_check():
     )
 
 
+app.include_router(auth.router)
 app.include_router(products.router)
 app.include_router(orders.router)
 app.include_router(customers.router)

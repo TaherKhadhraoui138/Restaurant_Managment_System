@@ -55,6 +55,7 @@ async def seed(reset: bool = False) -> None:
                 ],
             ),
         )
+        await order_service.update_order_status(redis, o1.id, "accepted")
         await order_service.update_order_status(redis, o1.id, "preparing")
         await order_service.update_order_status(redis, o1.id, "ready")
         await order_service.update_order_status(redis, o1.id, "completed")
@@ -71,6 +72,7 @@ async def seed(reset: bool = False) -> None:
                 ],
             ),
         )
+        await order_service.update_order_status(redis, o2.id, "accepted")
         await order_service.update_order_status(redis, o2.id, "preparing")
 
         await order_service.create_order(
