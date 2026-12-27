@@ -181,3 +181,9 @@ Tests use isolated Redis databases (`db=12..15`) and flush only those test DBs.
 5. In **Window B** (`employee1`), go to **New Order**, add items, and submit → **Window A** (`admin1`) immediately receives the `order_created` WebSocket toast and displays the order in **Pending**.
 6. In **Window A** (`admin1`), click **Accept Order** → **Start Preparing** → **Mark Ready** → **Complete Order**, observing live status updates in **Window B**.
 7. Test cancellation in **Window B** on a `pending` order (succeeds) vs. a `preparing` order (blocked with `400`).
+
+| Role | Username | Password |
+| --- | --- | --- |
+| SUPER_ADMIN (Users + Full Admin) | `superadmin` | `SuperAdmin1!` |
+| ADMIN (Kitchen & Menu) | `admin1` | `AdminPassword1!` |
+| EMPLOYEE (Server / Orders) | `employee1` | `EmpPassword1!` |
